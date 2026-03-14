@@ -1,0 +1,460 @@
+//@version=5
+indicator("Universal Trend & Range Indicator [Copilot]", overlay=true, max_labels_count=500, max_boxes_count=500)
+
+groupGeneral = "General"
+groupTrend = "Trend Engine"
+groupRange = "Sideway Engine"
+groupRisk = "Risk Management"
+groupZones = "Supply / Demand Zones"
+groupVisual = "Visuals"
+groupPreset = "Presets"
+
+presetMode = input.string("M1 Gold Scalping", "Preset", options=["M1 Gold Scalping", "Custom"], group=groupPreset)
+presetEntryMode = input.string("TREND + SMC", "M1 Preset Entries", options=["TREND + SMC", "TREND + SMC + RANGE"], group=groupPreset)
+
+allowLong = input.bool(true, "Enable Long Trades", group=groupGeneral)
+allowShort = input.bool(true, "Enable Short Trades", group=groupGeneral)
+adxLen = input.int(14, "ADX Length", minval=5, group=groupGeneral)
+adxSmoothing = input.int(14, "ADX Smoothing", minval=5, group=groupGeneral)
+adxThreshold = input.float(26.0, "ADX Trend Threshold", minval=5.0, step=0.5, group=groupGeneral)
+useSessionFilter = input.bool(true, "Use XAU Session Filter", group=groupGeneral)
+xauSession = input.session("1330-2300", "XAU Active Session", group=groupGeneral)
+useAtrRegimeFilter = input.bool(true, "Use ATR Regime Filter", group=groupGeneral)
+minAtrRegime = input.float(1.0, "ATR Regime Minimum", minval=0.5, step=0.05, group=groupGeneral)
+signalCooldownBars = input.int(8, "Signal Cooldown Bars", minval=0, maxval=100, group=groupGeneral)
+
+hmaFastLen = input.int(21, "Fast HMA Length", minval=5, group=groupTrend)
+hmaSlowLen = input.int(55, "Slow HMA Length", minval=10, group=groupTrend)
+pullbackLookback = input.int(3, "Trend Pullback Lookback", minval=1, maxval=10, group=groupTrend)
+trendBodyAtrMin = input.float(0.3, "Trend Candle Body / ATR Min", minval=0.05, step=0.05, group=groupTrend)
+trendRetestAtrBand = input.float(0.25, "Trend Retest Band ATR", minval=0.1, step=0.05, group=groupTrend)
+trendSeparationAtr = input.float(0.12, "HMA Separation ATR", minval=0.02, step=0.02, group=groupTrend)
+
+bbLen = input.int(20, "BB Length", minval=5, group=groupRange)
+bbMult = input.float(2.0, "BB Multiplier", minval=0.5, step=0.1, group=groupRange)
+rsiLen = input.int(14, "RSI Length", minval=2, group=groupRange)
+rsiOverbought = input.int(75, "RSI Overbought", minval=50, maxval=95, group=groupRange)
+rsiOversold = input.int(25, "RSI Oversold", minval=5, maxval=50, group=groupRange)
+rangeReclaimBars = input.int(2, "Range Reclaim Bars", minval=1, maxval=5, group=groupRange)
+
+atrLen = input.int(14, "ATR Length", minval=1, group=groupRisk)
+slAtrMult = input.float(1.4, "Stop Loss ATR Multiplier", minval=0.2, step=0.1, group=groupRisk)
+tp1AtrMult = input.float(1.2, "TP1 ATR Multiplier", minval=0.2, step=0.1, group=groupRisk)
+tp2AtrMult = input.float(2.2, "TP2 ATR Multiplier", minval=0.2, step=0.1, group=groupRisk)
+trendSlBufferAtr = input.float(0.8, "Trend SL Extra ATR", minval=0.1, step=0.1, group=groupRisk)
+trendTpBoost = input.float(1.25, "Trend TP Boost", minval=1.0, step=0.05, group=groupRisk)
+smcSlBufferAtr = input.float(0.6, "SMC OB SL Extra ATR", minval=0.1, step=0.1, group=groupRisk)
+smcTpBoost = input.float(1.4, "SMC TP Boost", minval=1.0, step=0.05, group=groupRisk)
+
+pivotLen = input.int(8, "CHoCH Swing Lookback", minval=2, maxval=30, group=groupZones)
+zoneAtrMult = input.float(0.25, "OB Buffer ATR", minval=0.05, step=0.05, group=groupZones)
+zoneForwardBars = input.int(18, "Zone Width (Bars)", minval=5, maxval=120, group=groupZones)
+entryZoneAtrBuffer = input.float(0.45, "Entry Zone Buffer ATR", minval=0.1, step=0.05, group=groupZones)
+maxSupplyZones = input.int(2, "Max Visible Supply Zones", minval=1, maxval=20, group=groupZones)
+maxDemandZones = input.int(2, "Max Visible Demand Zones", minval=1, maxval=20, group=groupZones)
+obDisplacementAtr = input.float(1.4, "CHoCH Displacement ATR", minval=0.3, step=0.1, group=groupZones)
+obRetestBars = input.int(12, "First Retest Window Bars", minval=3, maxval=100, group=groupZones)
+
+showBB = input.bool(false, "Show Bollinger Bands", group=groupVisual)
+showHMAs = input.bool(true, "Show HMA Lines", group=groupVisual)
+showBaseLine = input.bool(true, "Show Base Line", group=groupVisual)
+showZones = input.bool(true, "Show Supply / Demand Zones", group=groupVisual)
+showTradeMap = input.bool(false, "Show SL / TP Map", group=groupVisual)
+tradeMapBars = input.int(16, "Trade Map Width (Bars)", minval=4, maxval=80, group=groupVisual)
+showDashboard = input.bool(true, "Show Dashboard", group=groupVisual)
+breakevenAfterTp1 = input.bool(true, "Move Stop To Breakeven After TP1", group=groupVisual)
+showStructureLabels = input.bool(true, "Show BOS / CHoCH Labels", group=groupVisual)
+
+groupFilter = "M1 Filters"
+useEventFilter = input.bool(true, "Use Event Spike Filter", group=groupFilter)
+eventRangeAtr = input.float(2.2, "Max Bar Range / ATR", minval=1.0, step=0.1, group=groupFilter)
+eventBodyAtr = input.float(1.6, "Max Body / ATR", minval=0.5, step=0.1, group=groupFilter)
+wickAtrLimit = input.float(1.3, "Max Wick / ATR", minval=0.3, step=0.1, group=groupFilter)
+useHtfBias = input.bool(true, "Use M5 Bias Filter", group=groupFilter)
+htfBiasTf = input.timeframe("5", "HTF Bias Timeframe", group=groupFilter)
+obInvalidationAtr = input.float(0.12, "OB Invalidation ATR Buffer", minval=0.02, step=0.02, group=groupFilter)
+
+groupBase = "Base Line"
+baseMode = input.string("VWAP", "Base Type", options=["VWAP", "KAMA", "HMA Slow", "EMA 200"], group=groupBase)
+baseKamaLen = input.int(34, "KAMA Length", minval=2, group=groupBase)
+
+useM1Preset = presetMode == "M1 Gold Scalping"
+effectiveAdxThreshold = useM1Preset ? 28.0 : adxThreshold
+effectiveSession = useM1Preset ? "1400-2230" : xauSession
+effectiveAtrRegimeMin = useM1Preset ? 1.05 : minAtrRegime
+effectiveSignalCooldown = useM1Preset ? 12 : signalCooldownBars
+effectiveTrendBodyAtrMin = useM1Preset ? 0.36 : trendBodyAtrMin
+effectiveTrendRetestAtrBand = useM1Preset ? 0.18 : trendRetestAtrBand
+effectiveTrendSeparationAtr = useM1Preset ? 0.18 : trendSeparationAtr
+effectiveRsiOverbought = useM1Preset ? 78 : rsiOverbought
+effectiveRsiOversold = useM1Preset ? 22 : rsiOversold
+effectiveZoneForwardBars = useM1Preset ? 12 : zoneForwardBars
+effectiveEntryZoneAtrBuffer = useM1Preset ? 0.30 : entryZoneAtrBuffer
+effectiveMaxSupplyZones = useM1Preset ? 2 : maxSupplyZones
+effectiveMaxDemandZones = useM1Preset ? 2 : maxDemandZones
+effectiveObDisplacementAtr = useM1Preset ? 1.7 : obDisplacementAtr
+effectiveObRetestBars = useM1Preset ? 8 : obRetestBars
+effectiveBaseMode = useM1Preset ? "VWAP" : baseMode
+effectiveBaseKamaLen = useM1Preset ? 21 : baseKamaLen
+enableRangeEntries = not useM1Preset or presetEntryMode == "TREND + SMC + RANGE"
+
+[diPlus, diMinus, adx] = ta.dmi(adxLen, adxSmoothing)
+atr = ta.atr(atrLen)
+hmaFast = ta.hma(close, hmaFastLen)
+hmaSlow = ta.hma(close, hmaSlowLen)
+bbBasis = ta.sma(close, bbLen)
+bbDev = ta.stdev(close, bbLen) * bbMult
+bbUpper = bbBasis + bbDev
+bbLower = bbBasis - bbDev
+rsi = ta.rsi(close, rsiLen)
+emaBias = ta.ema(close, 200)
+kamaChange = math.abs(close - close[effectiveBaseKamaLen])
+kamaVolatility = ta.sma(math.abs(close - close[1]), effectiveBaseKamaLen) * effectiveBaseKamaLen
+kamaEfficiencyRatio = kamaVolatility != 0 ? kamaChange / kamaVolatility : 0.0
+kamaFastSC = 2.0 / (2.0 + 1.0)
+kamaSlowSC = 2.0 / (30.0 + 1.0)
+kamaSmoothing = math.pow(kamaEfficiencyRatio * (kamaFastSC - kamaSlowSC) + kamaSlowSC, 2)
+var float kamaBase = na
+kamaBase := na(kamaBase[1]) ? close : kamaBase[1] + kamaSmoothing * (close - kamaBase[1])
+vwapBase = ta.vwap(hlc3)
+atrBaseline = ta.sma(atr, 50)
+isLiquidSession = not useSessionFilter or not na(time(timeframe.period, effectiveSession))
+atrRegimeOk = not useAtrRegimeFilter or atr >= atrBaseline * effectiveAtrRegimeMin
+baseLine = effectiveBaseMode == "VWAP" ? vwapBase : effectiveBaseMode == "KAMA" ? kamaBase : effectiveBaseMode == "HMA Slow" ? hmaSlow : emaBias
+baseBull = close > baseLine and baseLine >= baseLine[1]
+baseBear = close < baseLine and baseLine <= baseLine[1]
+htfClose = request.security(syminfo.tickerid, htfBiasTf, close)
+htfVwap = request.security(syminfo.tickerid, htfBiasTf, ta.vwap(hlc3))
+htfHmaFast = request.security(syminfo.tickerid, htfBiasTf, ta.hma(close, hmaFastLen))
+htfHmaSlow = request.security(syminfo.tickerid, htfBiasTf, ta.hma(close, hmaSlowLen))
+htfBull = htfClose > htfVwap and htfHmaFast > htfHmaSlow
+htfBear = htfClose < htfVwap and htfHmaFast < htfHmaSlow
+htfLongOk = not useHtfBias or htfBull
+htfShortOk = not useHtfBias or htfBear
+
+isTrend = adx > effectiveAdxThreshold
+isSideway = not isTrend
+
+bullTrend = hmaFast > hmaSlow and close > hmaSlow
+bearTrend = hmaFast < hmaSlow and close < hmaSlow
+trendBand = atr * effectiveTrendRetestAtrBand
+recentPullbackToSlow = ta.lowest(low, pullbackLookback) <= hmaSlow + trendBand
+recentPopToSlow = ta.highest(high, pullbackLookback) >= hmaSlow - trendBand
+candleBody = math.abs(close - open)
+bodyStrength = candleBody >= atr * effectiveTrendBodyAtrMin
+bullRejection = close > open and close >= high - candleBody * 0.35
+bearRejection = close < open and close <= low + candleBody * 0.35
+hamaSpread = math.abs(hmaFast - hmaSlow)
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+barRange = high - low
+recentSwingHigh = ta.highest(high, pivotLen)[1]
+recentSwingLow = ta.lowest(low, pivotLen)[1]
+bullDisplacement = close > open and candleBody >= atr * effectiveObDisplacementAtr and close > recentSwingHigh
+bearDisplacement = close < open and candleBody >= atr * effectiveObDisplacementAtr and close < recentSwingLow
+bullishChoch = bearTrend[1] and bullDisplacement
+bearishChoch = bullTrend[1] and bearDisplacement
+bullishBos = bullTrend[1] and close > recentSwingHigh and close > open and candleBody >= atr * (effectiveObDisplacementAtr * 0.8)
+bearishBos = bearTrend[1] and close < recentSwingLow and close < open and candleBody >= atr * (effectiveObDisplacementAtr * 0.8)
+lastBearOpen = ta.valuewhen(close < open, open, 0)
+lastBearClose = ta.valuewhen(close < open, close, 0)
+lastBearLow = ta.valuewhen(close < open, low, 0)
+lastBullOpen = ta.valuewhen(close > open, open, 0)
+lastBullClose = ta.valuewhen(close > open, close, 0)
+lastBullHigh = ta.valuewhen(close > open, high, 0)
+
+var float supplyTop = na
+var float supplyBottom = na
+var float demandTop = na
+var float demandBottom = na
+var supplyBoxes = array.new_box()
+var demandBoxes = array.new_box()
+var box currentSupplyBox = na
+var box currentDemandBox = na
+var int demandObBar = na
+var int supplyObBar = na
+var bool demandObRetested = false
+var bool supplyObRetested = false
+var int lastSignalBar = na
+
+nearDemand = na(demandTop) or (low <= demandTop + atr * effectiveEntryZoneAtrBuffer and close >= demandBottom)
+nearSupply = na(supplyBottom) or (high >= supplyBottom - atr * effectiveEntryZoneAtrBuffer and close <= supplyTop)
+freshDemandOb = not na(demandObBar) and bar_index - demandObBar <= effectiveObRetestBars
+freshSupplyOb = not na(supplyObBar) and bar_index - supplyObBar <= effectiveObRetestBars
+canSignal = na(lastSignalBar) or bar_index - lastSignalBar >= effectiveSignalCooldown
+eventFilterOk = not useEventFilter or (barRange <= atr * eventRangeAtr and candleBody <= atr * eventBodyAtr and upperWick <= atr * wickAtrLimit and lowerWick <= atr * wickAtrLimit)
+smcLong = allowLong and canSignal and eventFilterOk and htfLongOk and isLiquidSession and atrRegimeOk and freshDemandOb and not demandObRetested and low <= demandTop + atr * zoneAtrMult and close > demandTop and bullRejection and baseBull
+smcShort = allowShort and canSignal and eventFilterOk and htfShortOk and isLiquidSession and atrRegimeOk and freshSupplyOb and not supplyObRetested and high >= supplyBottom - atr * zoneAtrMult and close < supplyBottom and bearRejection and baseBear
+
+trendLong = allowLong and canSignal and eventFilterOk and htfLongOk and isLiquidSession and atrRegimeOk and isTrend and hamaSpread >= atr * effectiveTrendSeparationAtr and bullTrend and baseBull and recentPullbackToSlow and bodyStrength and bullRejection and close > hmaFast and high > high[1] and nearDemand
+trendShort = allowShort and canSignal and eventFilterOk and htfShortOk and isLiquidSession and atrRegimeOk and isTrend and hamaSpread >= atr * effectiveTrendSeparationAtr and bearTrend and baseBear and recentPopToSlow and bodyStrength and bearRejection and close < hmaFast and low < low[1] and nearSupply
+
+rangeLong = enableRangeEntries and allowLong and canSignal and eventFilterOk and htfLongOk and isLiquidSession and atrRegimeOk and isSideway and ta.lowest(low, rangeReclaimBars) < bbLower and close > bbLower and rsi <= effectiveRsiOversold and bullRejection and nearDemand
+rangeShort = enableRangeEntries and allowShort and canSignal and eventFilterOk and htfShortOk and isLiquidSession and atrRegimeOk and isSideway and ta.highest(high, rangeReclaimBars) > bbUpper and close < bbUpper and rsi >= effectiveRsiOverbought and bearRejection and nearSupply
+
+longSignal = trendLong or rangeLong or smcLong
+shortSignal = trendShort or rangeShort or smcShort
+longMode = smcLong ? "SMC" : trendLong ? "TREND" : rangeLong ? "RANGE" : ""
+shortMode = smcShort ? "SMC" : trendShort ? "TREND" : rangeShort ? "RANGE" : ""
+
+stateText = isTrend ? bullTrend ? "TREND UP" : bearTrend ? "TREND DOWN" : "TREND" : "SIDEWAY"
+stateColor = isTrend ? color.new(color.teal, 82) : color.new(color.orange, 84)
+bgcolor(stateColor)
+
+hmaFastPlot = plot(showHMAs ? hmaFast : na, "Fast HMA", color=color.new(color.orange, 0), linewidth=2)
+hmaSlowPlot = plot(showHMAs ? hmaSlow : na, "Slow HMA", color=color.new(color.red, 0), linewidth=2)
+fill(hmaFastPlot, hmaSlowPlot, color=isTrend ? color.new(color.red, 88) : color.new(color.gray, 92))
+
+plot(showBB ? bbUpper : na, "BB Upper", color=color.new(color.gray, 45))
+plot(showBB ? bbBasis : na, "BB Basis", color=color.new(color.gray, 80))
+plot(showBB ? bbLower : na, "BB Lower", color=color.new(color.gray, 45))
+plot(showBaseLine ? baseLine : na, "Base Line", color=color.new(color.white, 20), linewidth=2)
+plotshape(showStructureLabels and bullishBos, title="Bullish BOS", style=shape.labelup, location=location.belowbar, color=color.new(color.green, 20), text="BOS", textcolor=color.white, size=size.tiny)
+plotshape(showStructureLabels and bearishBos, title="Bearish BOS", style=shape.labeldown, location=location.abovebar, color=color.new(color.red, 20), text="BOS", textcolor=color.white, size=size.tiny)
+plotshape(showStructureLabels and bullishChoch, title="Bullish CHoCH", style=shape.labelup, location=location.belowbar, color=color.new(color.teal, 0), text="CHoCH", textcolor=color.white, size=size.tiny)
+plotshape(showStructureLabels and bearishChoch, title="Bearish CHoCH", style=shape.labeldown, location=location.abovebar, color=color.new(color.orange, 0), text="CHoCH", textcolor=color.white, size=size.tiny)
+
+if not showZones
+    while array.size(supplyBoxes) > 0
+        box.delete(array.pop(supplyBoxes))
+    while array.size(demandBoxes) > 0
+        box.delete(array.pop(demandBoxes))
+    currentSupplyBox := na
+    currentDemandBox := na
+
+demandInvalidated = not na(demandBottom) and close < demandBottom - atr * obInvalidationAtr
+supplyInvalidated = not na(supplyTop) and close > supplyTop + atr * obInvalidationAtr
+
+if demandInvalidated
+    demandTop := na
+    demandBottom := na
+    demandObBar := na
+    demandObRetested := true
+    if not na(currentDemandBox)
+        box.set_bgcolor(currentDemandBox, color.new(color.gray, 92))
+        box.set_border_color(currentDemandBox, color.new(color.gray, 70))
+        box.set_text(currentDemandBox, "INVALID DEMAND")
+    currentDemandBox := na
+
+if supplyInvalidated
+    supplyTop := na
+    supplyBottom := na
+    supplyObBar := na
+    supplyObRetested := true
+    if not na(currentSupplyBox)
+        box.set_bgcolor(currentSupplyBox, color.new(color.gray, 92))
+        box.set_border_color(currentSupplyBox, color.new(color.gray, 70))
+        box.set_text(currentSupplyBox, "INVALID SUPPLY")
+    currentSupplyBox := na
+
+if bullishChoch and not na(lastBearLow)
+    demandTop := math.max(lastBearOpen, lastBearClose)
+    demandBottom := lastBearLow - atr * zoneAtrMult
+    demandObBar := bar_index
+    demandObRetested := false
+    if showZones
+        demandBox = box.new(left=bar_index - 1, top=demandTop, right=bar_index + effectiveZoneForwardBars, bottom=demandBottom, xloc=xloc.bar_index, bgcolor=color.new(color.teal, 82), border_color=color.new(color.teal, 20))
+        box.set_extend(demandBox, extend.right)
+        box.set_text(demandBox, "DEMAND OB")
+        box.set_text_color(demandBox, color.new(color.white, 0))
+        currentDemandBox := demandBox
+        array.push(demandBoxes, demandBox)
+        if array.size(demandBoxes) > effectiveMaxDemandZones
+            oldDemandBox = array.shift(demandBoxes)
+            box.delete(oldDemandBox)
+
+if bearishChoch and not na(lastBullHigh)
+    supplyTop := lastBullHigh + atr * zoneAtrMult
+    supplyBottom := math.min(lastBullOpen, lastBullClose)
+    supplyObBar := bar_index
+    supplyObRetested := false
+    if showZones
+        supplyBox = box.new(left=bar_index - 1, top=supplyTop, right=bar_index + effectiveZoneForwardBars, bottom=supplyBottom, xloc=xloc.bar_index, bgcolor=color.new(color.red, 82), border_color=color.new(color.red, 20))
+        box.set_extend(supplyBox, extend.right)
+        box.set_text(supplyBox, "SUPPLY OB")
+        box.set_text_color(supplyBox, color.new(color.white, 0))
+        currentSupplyBox := supplyBox
+        array.push(supplyBoxes, supplyBox)
+        if array.size(supplyBoxes) > effectiveMaxSupplyZones
+            oldSupplyBox = array.shift(supplyBoxes)
+            box.delete(oldSupplyBox)
+
+var float activeStop = na
+var float activeTp1 = na
+var float activeTp2 = na
+var float activeEntry = na
+var string activeEntryId = ""
+var string activeTradeMode = ""
+var string lastSignalText = "NONE"
+var bool tp1Locked = false
+var int activeDirection = 0
+var int totalSignals = 0
+var int totalWins = 0
+var int totalLosses = 0
+var int trendClosed = 0
+var int trendWins = 0
+var int rangeClosed = 0
+var int rangeWins = 0
+
+flat = activeDirection == 0
+
+if longSignal and flat
+    entryId = longMode + "_LONG"
+    entryPrice = close
+    isTrendTrade = longMode == "TREND"
+    isSmcTrade = longMode == "SMC"
+    stopAtr = isTrendTrade ? slAtrMult + trendSlBufferAtr : isSmcTrade ? slAtrMult + smcSlBufferAtr : slAtrMult
+    stopFromAtr = entryPrice - atr * stopAtr
+    stopFromStructure = isSmcTrade and not na(demandBottom) ? demandBottom - atr * smcSlBufferAtr : isTrendTrade ? hmaSlow - atr * trendSlBufferAtr : stopFromAtr
+    stopPrice = math.min(stopFromAtr, stopFromStructure)
+    tp1Boost = isTrendTrade ? trendTpBoost : isSmcTrade ? smcTpBoost : 1.0
+    tp2Boost = isTrendTrade ? trendTpBoost : isSmcTrade ? smcTpBoost : 1.0
+    tp1Price = entryPrice + atr * tp1AtrMult * tp1Boost
+    tp2Price = entryPrice + atr * tp2AtrMult * tp2Boost
+
+    activeStop := stopPrice
+    activeTp1 := tp1Price
+    activeTp2 := tp2Price
+    activeEntry := entryPrice
+    activeEntryId := entryId
+    activeTradeMode := longMode
+    activeDirection := 1
+    tp1Locked := false
+    lastSignalBar := bar_index
+    totalSignals += 1
+    if isSmcTrade
+        demandObRetested := true
+    lastSignalText := longMode + " BUY"
+
+    if showTradeMap
+        rewardBox = box.new(left=bar_index, top=tp2Price, right=bar_index + tradeMapBars, bottom=entryPrice, xloc=xloc.bar_index, bgcolor=color.new(color.teal, 84), border_color=color.new(color.teal, 25))
+        riskBox = box.new(left=bar_index, top=entryPrice, right=bar_index + tradeMapBars, bottom=stopPrice, xloc=xloc.bar_index, bgcolor=color.new(color.red, 86), border_color=color.new(color.red, 30))
+        label.new(bar_index, low, "IRT BUY", style=label.style_label_up, color=color.new(color.green, 0), textcolor=color.white)
+        label.new(bar_index + tradeMapBars, stopPrice, "SL", style=label.style_label_left, color=color.new(color.red, 10), textcolor=color.white)
+        label.new(bar_index + tradeMapBars, tp1Price, "TP1", style=label.style_label_left, color=color.new(color.green, 25), textcolor=color.white)
+        label.new(bar_index + tradeMapBars, tp2Price, "TP2", style=label.style_label_left, color=color.new(color.teal, 0), textcolor=color.white)
+
+if shortSignal and flat
+    entryId = shortMode + "_SHORT"
+    entryPrice = close
+    isTrendTrade = shortMode == "TREND"
+    isSmcTrade = shortMode == "SMC"
+    stopAtr = isTrendTrade ? slAtrMult + trendSlBufferAtr : isSmcTrade ? slAtrMult + smcSlBufferAtr : slAtrMult
+    stopFromAtr = entryPrice + atr * stopAtr
+    stopFromStructure = isSmcTrade and not na(supplyTop) ? supplyTop + atr * smcSlBufferAtr : isTrendTrade ? hmaSlow + atr * trendSlBufferAtr : stopFromAtr
+    stopPrice = math.max(stopFromAtr, stopFromStructure)
+    tp1Boost = isTrendTrade ? trendTpBoost : isSmcTrade ? smcTpBoost : 1.0
+    tp2Boost = isTrendTrade ? trendTpBoost : isSmcTrade ? smcTpBoost : 1.0
+    tp1Price = entryPrice - atr * tp1AtrMult * tp1Boost
+    tp2Price = entryPrice - atr * tp2AtrMult * tp2Boost
+
+    activeStop := stopPrice
+    activeTp1 := tp1Price
+    activeTp2 := tp2Price
+    activeEntry := entryPrice
+    activeEntryId := entryId
+    activeTradeMode := shortMode
+    activeDirection := -1
+    tp1Locked := false
+    lastSignalBar := bar_index
+    totalSignals += 1
+    if isSmcTrade
+        supplyObRetested := true
+    lastSignalText := shortMode + " SELL"
+
+    if showTradeMap
+        rewardBox = box.new(left=bar_index, top=entryPrice, right=bar_index + tradeMapBars, bottom=tp2Price, xloc=xloc.bar_index, bgcolor=color.new(color.teal, 84), border_color=color.new(color.teal, 25))
+        riskBox = box.new(left=bar_index, top=stopPrice, right=bar_index + tradeMapBars, bottom=entryPrice, xloc=xloc.bar_index, bgcolor=color.new(color.red, 86), border_color=color.new(color.red, 30))
+        label.new(bar_index, high, "IRT SELL", style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white)
+        label.new(bar_index + tradeMapBars, stopPrice, "SL", style=label.style_label_left, color=color.new(color.red, 10), textcolor=color.white)
+        label.new(bar_index + tradeMapBars, tp1Price, "TP1", style=label.style_label_left, color=color.new(color.green, 25), textcolor=color.white)
+        label.new(bar_index + tradeMapBars, tp2Price, "TP2", style=label.style_label_left, color=color.new(color.teal, 0), textcolor=color.white)
+
+if activeDirection == 1 and not na(activeTp1)
+    tp1Locked := tp1Locked or high >= activeTp1
+
+if activeDirection == -1 and not na(activeTp1)
+    tp1Locked := tp1Locked or low <= activeTp1
+
+if breakevenAfterTp1 and tp1Locked and activeDirection != 0
+    activeStop := activeEntry
+
+longTp1Hit = activeDirection == 1 and not tp1Locked[1] and tp1Locked
+longTp2Hit = activeDirection == 1 and not na(activeTp2) and high >= activeTp2
+longStopHit = activeDirection == 1 and not na(activeStop) and low <= activeStop
+shortTp1Hit = activeDirection == -1 and not tp1Locked[1] and tp1Locked
+shortTp2Hit = activeDirection == -1 and not na(activeTp2) and low <= activeTp2
+shortStopHit = activeDirection == -1 and not na(activeStop) and high >= activeStop
+
+tradeWon = longTp2Hit or shortTp2Hit
+tradeLost = (longStopHit or shortStopHit) and not tradeWon and not tp1Locked
+
+if tradeWon or tradeLost or ((longStopHit or shortStopHit) and tp1Locked)
+    if activeTradeMode == "TREND"
+        trendClosed += 1
+        if tradeWon
+            trendWins += 1
+    if activeTradeMode == "RANGE"
+        rangeClosed += 1
+        if tradeWon
+            rangeWins += 1
+    if tradeWon
+        totalWins += 1
+    if tradeLost
+        totalLosses += 1
+    activeStop := na
+    activeTp1 := na
+    activeTp2 := na
+    activeEntry := na
+    activeEntryId := ""
+    activeTradeMode := ""
+    activeDirection := 0
+    tp1Locked := false
+
+plotshape(longSignal and flat, title="Buy Signal", style=shape.triangleup, location=location.belowbar, size=size.tiny, color=color.new(color.lime, 0), text="BUY", textcolor=color.white)
+plotshape(shortSignal and flat, title="Sell Signal", style=shape.triangledown, location=location.abovebar, size=size.tiny, color=color.new(color.red, 0), text="SELL", textcolor=color.white)
+
+plot(activeDirection != 0 ? activeStop : na, "Active Stop", color=color.new(color.red, 0), style=plot.style_linebr, linewidth=2)
+plot(activeDirection != 0 ? activeTp1 : na, "Active TP1", color=color.new(color.green, 0), style=plot.style_linebr, linewidth=1)
+plot(activeDirection != 0 ? activeTp2 : na, "Active TP2", color=color.new(color.teal, 0), style=plot.style_linebr, linewidth=2)
+
+alertcondition(longSignal and flat, title="UTRS Buy", message="UTRS BUY signal on {{ticker}} {{interval}}")
+alertcondition(shortSignal and flat, title="UTRS Sell", message="UTRS SELL signal on {{ticker}} {{interval}}")
+alertcondition(longTp1Hit or shortTp1Hit, title="UTRS TP1 Hit", message="UTRS TP1 reached on {{ticker}} {{interval}}")
+alertcondition(longTp2Hit or shortTp2Hit, title="UTRS TP2 Hit", message="UTRS TP2 reached on {{ticker}} {{interval}}")
+alertcondition(longStopHit or shortStopHit, title="UTRS Stop Hit", message="UTRS stop loss reached on {{ticker}} {{interval}}")
+
+closedTrades = totalWins + totalLosses
+float winRate = closedTrades > 0 ? totalWins / closedTrades * 100.0 : na
+float trendWinRate = trendClosed > 0 ? trendWins / trendClosed * 100.0 : na
+float rangeWinRate = rangeClosed > 0 ? rangeWins / rangeClosed * 100.0 : na
+float profitFactor = totalLosses > 0 ? totalWins / totalLosses : na
+float netProfitPct = na
+
+formatPct(value) =>
+    na(value) ? "n/a" : str.tostring(value, "#.##") + "%"
+
+formatNum(value) =>
+    na(value) ? "n/a" : str.tostring(value, "#.##")
+
+if showDashboard
+    var table dashboard = table.new(position.bottom_right, 2, 9, frame_width=1, frame_color=color.new(color.white, 75), border_width=1)
+    if barstate.islast
+        table.cell(dashboard, 0, 0, "IRT GOLD", text_color=color.white, bgcolor=color.rgb(21, 55, 135))
+        table.cell(dashboard, 1, 0, timeframe.period, text_color=color.white, bgcolor=color.rgb(32, 34, 44))
+        table.cell(dashboard, 0, 1, "MODE", text_color=color.white, bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 1, stateText, text_color=color.white, bgcolor=isTrend ? color.rgb(0, 122, 102) : color.rgb(168, 98, 21))
+        table.cell(dashboard, 0, 2, "ADX / RSI", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 2, formatNum(adx) + " / " + formatNum(rsi), text_color=color.white, bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 0, 3, "SESSION", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 3, isLiquidSession ? "ACTIVE" : "OFF", text_color=color.white, bgcolor=isLiquidSession ? color.rgb(0, 122, 102) : color.rgb(85, 45, 45))
+        table.cell(dashboard, 0, 4, "SIGNAL", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 4, lastSignalText, text_color=color.white, bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 0, 5, "STATE / WIN", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 5, (activeDirection == 1 ? "LONG" : activeDirection == -1 ? "SHORT" : "FLAT") + " / " + formatPct(winRate), text_color=color.white, bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 0, 6, "PF / ATR", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 6, formatNum(profitFactor) + " / " + formatNum(atr / atrBaseline), text_color=color.white, bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 0, 7, "HTF / RANGE", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 7, (htfBull ? "BULL" : htfBear ? "BEAR" : "MIXED") + " / " + (enableRangeEntries ? formatPct(rangeWinRate) : "OFF"), text_color=color.white, bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 0, 8, "TRADES", text_color=color.rgb(202, 208, 221), bgcolor=color.rgb(24, 25, 33))
+        table.cell(dashboard, 1, 8, str.tostring(totalSignals) + " / " + str.tostring(closedTrades), text_color=color.white, bgcolor=color.rgb(24, 25, 33))
